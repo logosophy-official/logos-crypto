@@ -40,7 +40,13 @@ class OpaqueTokenType:
         return prefix + secrets.token_urlsafe(32)
 
     async def validate(self, token: str) -> Mapping[str, Any]:
-        if len(b64d(token)) != 32:
+        if not isinstance(token, str):
+            raise CryptoError('token opaco inválido: esperado 256 bits')
+        try:
+            raw = b64d(token)
+        except Exception as exc:
+            raise CryptoError('token opaco inválido: base64url malformado') from exc
+        if len(raw) != 32:
             raise CryptoError('token opaco inválido: esperado 256 bits')
         return {'token_type': 'opaque', 'valid': True}
 
@@ -85,6 +91,8 @@ class SignedTokenType:
             signature = b64d(signature_b64)
         except Exception as exc:
             raise CryptoError(f'token assinado malformado: {exc}') from exc
+        if not isinstance(body, dict):
+            raise CryptoError(f'token assinado malformado: corpo não é objeto JSON ({type(body).__name__})')
         if body.get('kid') != self._kid:
             raise CryptoError(f'kid desconhecido: {body.get("kid")!r}')
         if body.get('alg') != self._algorithm:
@@ -98,6 +106,8 @@ class SignedTokenType:
             raise CryptoError('exp do corpo do token assinado não é numérico')
         if exp is not None and time.time() > exp:
             raise CryptoError('token assinado expirado')
+        if 'data' not in body:
+            raise CryptoError('token assinado malformado: corpo sem payload "data"')
         return body['data']
 
 
@@ -129,6 +139,8 @@ class EncryptedTokenType:
             body = json.loads(self._aes.decrypt(raw[:12], raw[12:], None))
         except Exception as exc:
             raise CryptoError('token cifrado inválido ou adulterado') from exc
+        if not isinstance(body, dict) or 'data' not in body:
+            raise CryptoError('token cifrado malformado: envelope sem payload "data"')
         exp = body.get('exp')
         if exp is not None and (not isinstance(exp, (int, float)) or isinstance(exp, bool)):
             raise CryptoError('exp do envelope do token cifrado não é numérico')

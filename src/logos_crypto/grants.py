@@ -42,6 +42,8 @@ class GrantService(AbstractGrantService):
             raise CryptoError('grant pai deve declarar "scopes" como list[str] para ser atenuado')
         if not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes):
             raise CryptoError('scopes deve ser list[str]')
+        if not scopes:
+            raise CryptoError('scopes não pode ser vazio: grant sem escopo não faz sentido')
         ausentes = [s for s in scopes if s not in parent_scopes]
         if ausentes:
             raise CryptoError(f'attenuate não pode conceder escopos ausentes no grant pai: {ausentes}')

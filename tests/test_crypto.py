@@ -17,6 +17,7 @@ from logos_crypto.ephemeral import EphemeralTokenService
 from logos_crypto.errors import CryptoError
 from logos_crypto.password import Pbkdf2Hasher, ScryptHasher
 from logos_crypto.transaction import TransactionSigner
+from logos_crypto.tokens import EncryptedTokenType
 from logos_crypto.util import b64d, b64e, canonical_json
 
 SECRET = secrets.token_bytes(32)
@@ -62,6 +63,15 @@ def test_secret_fraco_falha_na_construcao():
 def test_signing_key_invalida_falha_na_construcao():
     with pytest.raises(CryptoError):
         CryptoModule(secret_key=SECRET, signing_key=b'nao-e-uma-chave')
+
+
+def test_modulo_config_invalida_falha_na_construcao():
+    with pytest.raises(CryptoError, match='csrf_window_seconds'):
+        CryptoModule(secret_key=SECRET, csrf_window_seconds=0)
+    with pytest.raises(CryptoError, match='ephemeral_ttl'):
+        CryptoModule(secret_key=SECRET, ephemeral_ttl=-1)
+    with pytest.raises(CryptoError, match='grant_ttl'):
+        CryptoModule(secret_key=SECRET, grant_ttl=0)
 
 
 # --- TokenFactory ---
@@ -151,6 +161,35 @@ async def test_ephemeral_sem_exp_valido_rejeita():
         await service.validate(forge({'data': {'x': 1}, 'jti': 'j1'}))
     with pytest.raises(CryptoError):
         await service.validate(forge({'data': {'x': 1}, 'exp': 'nao-numerico', 'jti': 'j1'}))
+    with pytest.raises(CryptoError):
+        await service.validate(forge(['a', 'b']))
+    with pytest.raises(CryptoError):
+        await service.validate(forge({'exp': 9_999_999_999, 'jti': 'j1'}))
+
+
+async def test_token_corpo_nao_objeto_ou_sem_data(app):
+    factory = app.get('crypto.token_factory')
+    lista = b64e(canonical_json([1, 2])) + '.' + b64e(b'sig')
+    with pytest.raises(CryptoError, match='não é objeto'):
+        await factory.validate('signed', lista)
+    encrypted = EncryptedTokenType(secrets.token_bytes(32))
+
+    def forge_ciph(body: object) -> str:
+        nonce = secrets.token_bytes(12)
+        return b64e(nonce + encrypted._aes.encrypt(nonce, canonical_json(body), None))
+
+    with pytest.raises(CryptoError, match='"data"'):
+        await encrypted.validate(forge_ciph('texto-solto'))
+    with pytest.raises(CryptoError, match='"data"'):
+        await encrypted.validate(forge_ciph({'sem': 1}))
+
+
+async def test_token_opaco_malformado_cripto_error(app):
+    factory = app.get('crypto.token_factory')
+    with pytest.raises(CryptoError):
+        await factory.validate('opaque', 'çá??')
+    with pytest.raises(CryptoError):
+        await factory.validate('opaque', None)
 
 
 # --- TransactionSigner ---
@@ -375,6 +414,9 @@ async def test_grant_attenuate_so_restringe_nunca_expande(app):
 
     with pytest.raises(CryptoError, match='serializ'):
         await grants.attenuate({'scopes': ['order:read'], 'meta': {1, 2}}, ['order:read'])
+
+    with pytest.raises(CryptoError, match='vazio'):
+        await grants.attenuate(payload, [])
 
 
 async def test_grant_fingerprint_vazio_rejeitado(app):

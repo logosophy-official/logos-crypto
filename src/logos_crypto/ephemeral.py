@@ -41,6 +41,10 @@ class EphemeralTokenService(AbstractEphemeralTokenService):
             raise CryptoError('token efêmero malformado')
         try:
             envelope = json.loads(self._aes.decrypt(raw[:12], raw[12:], aad if aad else None))
+            if not isinstance(envelope, dict) or 'data' not in envelope:
+                raise CryptoError('token efêmero malformado: envelope sem payload "data"')
+        except CryptoError:
+            raise
         except Exception as exc:
             raise CryptoError('token efêmero inválido ou adulterado') from exc
         exp = envelope.get('exp')

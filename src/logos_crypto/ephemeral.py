@@ -43,6 +43,9 @@ class EphemeralTokenService(AbstractEphemeralTokenService):
             envelope = json.loads(self._aes.decrypt(raw[:12], raw[12:], aad if aad else None))
         except Exception as exc:
             raise CryptoError('token efêmero inválido ou adulterado') from exc
-        if envelope.get('exp', 0) <= time.time():
+        exp = envelope.get('exp')
+        if not isinstance(exp, (int, float)) or isinstance(exp, bool):
+            raise CryptoError('token efêmero sem exp numérico válido')
+        if exp <= time.time():
             raise CryptoError('token efêmero expirado')
         return envelope['data']

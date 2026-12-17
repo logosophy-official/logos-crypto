@@ -44,6 +44,8 @@ class ScryptHasher(AbstractPasswordHasher):
                 return False
             salt = b64d(salt_b64)
             expected = b64d(dk_b64)
+            if len(expected) < 32:
+                return False
             dk = hashlib.scrypt(password.encode('utf-8'), salt=salt, n=n_i, r=r_i, p=p_i,
                                 dklen=len(expected), maxmem=_MAXMEM)
         except Exception:
@@ -84,6 +86,8 @@ class Pbkdf2Hasher(AbstractPasswordHasher):
             if iterations_i > self._iterations or iterations_i < 1:
                 return False
             expected = b64d(dk_b64)
+            if len(expected) < 32:
+                return False
             dk = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), b64d(salt_b64),
                                      iterations_i, len(expected))
         except Exception:

@@ -24,10 +24,17 @@ class TransactionSigner(AbstractTransactionSigner):
         self._key = key
 
     async def sign(self, payload: Mapping[str, Any]) -> str:
-        return b64e(hmac.new(self._key, canonical_json(payload), hashlib.sha256).digest())
+        try:
+            blob = canonical_json(payload)
+        except Exception as exc:
+            raise CryptoError(f'payload não serializável em JSON canônico: {exc}') from exc
+        return b64e(hmac.new(self._key, blob, hashlib.sha256).digest())
 
     async def verify(self, payload: Mapping[str, Any], signature: str) -> bool:
-        expected = hmac.new(self._key, canonical_json(payload), hashlib.sha256).digest()
+        try:
+            expected = hmac.new(self._key, canonical_json(payload), hashlib.sha256).digest()
+        except Exception:
+            return False
         try:
             given = b64d(signature)
         except Exception:

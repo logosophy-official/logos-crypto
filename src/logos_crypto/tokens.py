@@ -94,6 +94,8 @@ class SignedTokenType:
         except InvalidSignature as exc:
             raise CryptoError('assinatura inválida: token adulterado') from exc
         exp = body.get('exp')
+        if exp is not None and (not isinstance(exp, (int, float)) or isinstance(exp, bool)):
+            raise CryptoError('exp do corpo do token assinado não é numérico')
         if exp is not None and time.time() > exp:
             raise CryptoError('token assinado expirado')
         return body['data']
@@ -128,6 +130,8 @@ class EncryptedTokenType:
         except Exception as exc:
             raise CryptoError('token cifrado inválido ou adulterado') from exc
         exp = body.get('exp')
+        if exp is not None and (not isinstance(exp, (int, float)) or isinstance(exp, bool)):
+            raise CryptoError('exp do envelope do token cifrado não é numérico')
         if exp is not None and time.time() > exp:
             raise CryptoError('token cifrado expirado')
         return body['data']

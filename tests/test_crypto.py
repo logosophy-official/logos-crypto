@@ -5,6 +5,7 @@ import secrets
 import time
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 
@@ -12,6 +13,7 @@ from logos_cdi.application import Application
 
 from logos_crypto import CryptoModule
 from logos_crypto.csrf import CsrfService
+from logos_crypto.ephemeral import EphemeralTokenService
 from logos_crypto.errors import CryptoError
 from logos_crypto.password import Pbkdf2Hasher, ScryptHasher
 from logos_crypto.transaction import TransactionSigner
@@ -137,6 +139,20 @@ async def test_ephemeral_aad_divergente_rejeita(app):
         await service.validate(token, aad=b'ctx-b')
 
 
+async def test_ephemeral_sem_exp_valido_rejeita():
+    key = secrets.token_bytes(32)
+    service = EphemeralTokenService(key)
+
+    def forge(envelope: dict) -> str:
+        nonce = secrets.token_bytes(12)
+        return b64e(nonce + AESGCM(key).encrypt(nonce, canonical_json(envelope), None))
+
+    with pytest.raises(CryptoError):
+        await service.validate(forge({'data': {'x': 1}, 'jti': 'j1'}))
+    with pytest.raises(CryptoError):
+        await service.validate(forge({'data': {'x': 1}, 'exp': 'nao-numerico', 'jti': 'j1'}))
+
+
 # --- TransactionSigner ---
 
 async def test_transaction_sign_verify(app):
@@ -148,6 +164,14 @@ async def test_transaction_sign_verify(app):
     assert await signer.verify({'amount': 1991, 'currency': 'BRL', 'idempotency_key': 'order_1'}, signature) is False
     other = TransactionSigner(secrets.token_bytes(32))
     assert await other.verify(payload, signature) is False
+
+
+async def test_transaction_payload_nao_serializavel():
+    signer = TransactionSigner(secrets.token_bytes(32))
+    payload = {'a': 1, 1: 'b'}
+    with pytest.raises(CryptoError, match='serializ'):
+        await signer.sign(payload)
+    assert await signer.verify(payload, 'QQ') is False
 
 
 # --- CsrfService ---
@@ -239,6 +263,17 @@ async def test_hasher_rejeita_params_acima_do_configurado():
     p_acima = f'pbkdf2_sha256$700000${p_salt}${p_dk}'
     assert await pbkdf2.verify('senha-segura', p_acima) is False
     assert pbkdf2.needs_rehash(p_acima) is False
+
+
+async def test_hasher_rejeita_digest_curto():
+    scrypt = ScryptHasher()
+    parts = (await scrypt.hash('senha-segura')).split('$')
+    curto = f'scrypt${parts[1]}${parts[2]}${parts[3]}${parts[4]}${b64e(b"curto")}'
+    assert await scrypt.verify('senha-segura', curto) is False
+    pbkdf2 = Pbkdf2Hasher()
+    p = (await pbkdf2.hash('senha-segura')).split('$')
+    p_curto = f'pbkdf2_sha256${p[1]}${p[2]}${b64e(b"curto")}'
+    assert await pbkdf2.verify('senha-segura', p_curto) is False
 
 
 def test_b64d_estrito():
@@ -337,3 +372,15 @@ async def test_grant_attenuate_so_restringe_nunca_expande(app):
 
     with pytest.raises(CryptoError, match='list\\[str\\]'):
         await grants.attenuate(payload, ['order:read', 42])
+
+    with pytest.raises(CryptoError, match='serializ'):
+        await grants.attenuate({'scopes': ['order:read'], 'meta': {1, 2}}, ['order:read'])
+
+
+async def test_grant_fingerprint_vazio_rejeitado(app):
+    grants = app.get('crypto.grants')
+    with pytest.raises(CryptoError, match='fingerprint'):
+        await grants.issue({'scopes': ['order:read']}, '')
+    grant = await grants.issue({'scopes': ['order:read']}, 'fp-admin')
+    with pytest.raises(CryptoError, match='fingerprint'):
+        await grants.validate(grant, '')

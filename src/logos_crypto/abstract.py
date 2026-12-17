@@ -8,7 +8,7 @@ class AbstractTokenFactory(ABC):
     """Contrato da fábrica de tokens: emite e valida por tipo (opaque/signed/encrypted)."""
 
     @abstractmethod
-    def issue(self, token_type: str, payload: Mapping[str, Any]) -> Awaitable[str]:
+    def issue(self, token_type: str, payload: Mapping[str, Any], ttl: Optional[int] = None) -> Awaitable[str]:
         ...
 
     @abstractmethod
@@ -48,7 +48,7 @@ class AbstractCsrfService(ABC):
         ...
 
     @abstractmethod
-    def validate(self, token: str, scope: str) -> Awaitable[bool]:
+    def validate(self, token: str, scope: str, session_id: Optional[str] = None) -> Awaitable[bool]:
         ...
 
 

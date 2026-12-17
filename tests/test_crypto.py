@@ -1,3 +1,6 @@
+import binascii
+import hashlib
+import hmac
 import secrets
 import time
 
@@ -8,9 +11,11 @@ from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 from logos_cdi.application import Application
 
 from logos_crypto import CryptoModule
+from logos_crypto.csrf import CsrfService
 from logos_crypto.errors import CryptoError
 from logos_crypto.password import Pbkdf2Hasher, ScryptHasher
 from logos_crypto.transaction import TransactionSigner
+from logos_crypto.util import b64d, b64e, canonical_json
 
 SECRET = secrets.token_bytes(32)
 
@@ -96,6 +101,22 @@ async def test_token_type_desconhecido(app):
         await factory.issue('inexistente', {})
 
 
+async def test_token_signed_com_ttl_expira(app):
+    factory = app.get('crypto.token_factory')
+    token = await factory.issue('signed', {'sub': 'user-1'}, ttl=60)
+    assert await factory.validate('signed', token) == {'sub': 'user-1'}
+    with pytest.raises(CryptoError, match='expirado'):
+        await factory.validate('signed', await factory.issue('signed', {'sub': 'x'}, ttl=0))
+
+
+async def test_token_encrypted_com_ttl_expira(app):
+    factory = app.get('crypto.token_factory')
+    token = await factory.issue('encrypted', {'pan_token': 'tok_1'}, ttl=60)
+    assert await factory.validate('encrypted', token) == {'pan_token': 'tok_1'}
+    with pytest.raises(CryptoError, match='expirado'):
+        await factory.validate('encrypted', await factory.issue('encrypted', {'x': 1}, ttl=0))
+
+
 # --- EphemeralTokenService ---
 
 async def test_ephemeral_roundtrip_expiracao_adulteracao(app):
@@ -134,7 +155,27 @@ async def test_transaction_sign_verify(app):
 async def test_csrf_dentro_da_janela(app):
     csrf = app.get('crypto.csrf')
     token = await csrf.generate('form:login', session_id='sess-1')
-    assert await csrf.validate(token, 'form:login') is True
+    assert await csrf.validate(token, 'form:login', session_id='sess-1') is True
+
+
+async def test_csrf_binding_bidirecional(app):
+    csrf = app.get('crypto.csrf')
+    token_com = await csrf.generate('form:login', session_id='sess-1')
+    token_sem = await csrf.generate('form:login')
+    assert await csrf.validate(token_com, 'form:login', session_id='sess-1') is True
+    assert await csrf.validate(token_com, 'form:login') is False
+    assert await csrf.validate(token_com, 'form:login', session_id='sess-2') is False
+    assert await csrf.validate(token_sem, 'form:login', session_id='sess-1') is False
+
+
+async def test_csrf_ts_nao_numerico_rejeitado():
+    key = secrets.token_bytes(32)
+    csrf = CsrfService(key)
+    payload = {'scope': 'form:login', 'ts': 'nao-numerico', 'nonce': 'n1'}
+    blob = canonical_json(payload)
+    mac = hmac.new(key, blob, hashlib.sha256).digest()
+    token = b64e(blob) + '.' + b64e(mac)
+    assert await csrf.validate(token, 'form:login') is False
 
 
 async def test_csrf_escopo_errado_e_adulteracao(app):
@@ -184,6 +225,29 @@ async def test_hasher_group_no_container(app):
     assert isinstance(scrypt_cls(**{}), ScryptHasher)
 
 
+async def test_hasher_rejeita_params_acima_do_configurado():
+    hasher = ScryptHasher(n=2**14)
+    hashed = await hasher.hash('senha-segura')
+    _, _, _, _, salt_b64, dk_b64 = hashed.split('$')
+    acima = f'scrypt${2**15}$8$1${salt_b64}${dk_b64}'
+    assert await hasher.verify('senha-segura', acima) is False
+    abaixo_piso = f'scrypt$1$0$0${salt_b64}${dk_b64}'
+    assert await hasher.verify('senha-segura', abaixo_piso) is False
+    pbkdf2 = Pbkdf2Hasher(iterations=600_000)
+    pbkdf2_hashed = await pbkdf2.hash('senha-segura')
+    _, _, p_salt, p_dk = pbkdf2_hashed.split('$')
+    p_acima = f'pbkdf2_sha256$700000${p_salt}${p_dk}'
+    assert await pbkdf2.verify('senha-segura', p_acima) is False
+    assert pbkdf2.needs_rehash(p_acima) is False
+
+
+def test_b64d_estrito():
+    assert b64d('QQ') == b'A'
+    for invalid in ('a=b', 'A' * 5 + '=', 'çá', 'A?B', 'A' + '=' * 3):
+        with pytest.raises(binascii.Error):
+            b64d(invalid)
+
+
 # --- Vault (KEK/DEK) ---
 
 async def test_vault_seal_open_roundtrip(app):
@@ -216,6 +280,25 @@ async def test_vault_dek_isolada_por_credencial_e_blind_index(app):
         await vault.open('cred:a', trocado)
     assert vault.blind_index('cred:a') == vault.blind_index('cred:a')
     assert vault.blind_index('cred:a') != vault.blind_index('cred:b')
+
+
+async def test_vault_troca_de_linha_inteira(app):
+    vault = app.get('crypto.vault')
+    record = await vault.seal('psp:order_1', b'dado-a')
+    outro = await vault.seal('psp:order_2', b'dado-b')
+    with pytest.raises(CryptoError):
+        await vault.open('psp:order_1', outro)
+    with pytest.raises(CryptoError):
+        await vault.open('psp:order_2', record)
+
+
+async def test_vault_kid_e_v_no_open(app):
+    vault = app.get('crypto.vault')
+    record = await vault.seal('psp:order_1', b'dado')
+    with pytest.raises(CryptoError):
+        await vault.open('psp:order_1', dict(record, v=2))
+    with pytest.raises(CryptoError):
+        await vault.open('psp:order_1', dict(record, kid='kid-falso'))
 
 
 # --- Grants ---

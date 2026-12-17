@@ -16,8 +16,11 @@ class CsrfService(AbstractCsrfService):
     """CSRF stateless (signed double-submit): token = b64url(payload) + '.' + b64url(HMAC(payload)).
 
     O payload carrega escopo (scope), timestamp e nonce; session_id opcional faz
-    binding a um identificador de sessão fornecido pelo caller. A validação exige
-    o MAC correto, o mesmo escopo e o timestamp dentro da janela temporal.
+    binding bidirecional: `validate` exige que o session_id informado case com o
+    `sid` do payload (token com sessão não valida sem sessão e vice-versa). A
+    validação exige o MAC correto, o mesmo escopo, o timestamp numérico dentro
+    da janela temporal e o binding de sessão; qualquer falha estrutural retorna
+    False (nunca levanta).
     """
 
     def __init__(self, key: bytes, window_seconds: int = 900) -> None:
@@ -34,19 +37,24 @@ class CsrfService(AbstractCsrfService):
         mac = hmac.new(self._key, blob, hashlib.sha256).digest()
         return b64e(blob) + '.' + b64e(mac)
 
-    async def validate(self, token: str, scope: str) -> bool:
+    async def validate(self, token: str, scope: str, session_id: Optional[str] = None) -> bool:
         try:
             blob_b64, mac_b64 = token.split('.')
             blob = b64d(blob_b64)
             payload = json.loads(blob)
             mac = b64d(mac_b64)
+            expected = hmac.new(self._key, blob, hashlib.sha256).digest()
+            if not hmac.compare_digest(expected, mac):
+                return False
+            if payload.get('scope') != scope:
+                return False
+            ts = payload.get('ts')
+            if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+                return False
+            if payload.get('sid') != session_id:
+                return False
+            if abs(time.time() - ts) > self._window_seconds:
+                return False
+            return True
         except Exception:
             return False
-        expected = hmac.new(self._key, blob, hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, mac):
-            return False
-        if payload.get('scope') != scope:
-            return False
-        if abs(time.time() - payload.get('ts', 0)) > self._window_seconds:
-            return False
-        return True

@@ -37,9 +37,14 @@ class ScryptHasher(AbstractPasswordHasher):
             scheme, n, r, p, salt_b64, dk_b64 = hashed.split('$')
             if scheme != self.scheme:
                 return False
+            n_i, r_i, p_i = int(n), int(r), int(p)
+            if n_i > self._n or r_i > self._r or p_i > self._p:
+                return False
+            if n_i < 2 or r_i < 1 or p_i < 1:
+                return False
             salt = b64d(salt_b64)
             expected = b64d(dk_b64)
-            dk = hashlib.scrypt(password.encode('utf-8'), salt=salt, n=int(n), r=int(r), p=int(p),
+            dk = hashlib.scrypt(password.encode('utf-8'), salt=salt, n=n_i, r=r_i, p=p_i,
                                 dklen=len(expected), maxmem=_MAXMEM)
         except Exception:
             return False
@@ -75,9 +80,12 @@ class Pbkdf2Hasher(AbstractPasswordHasher):
             scheme, iterations, salt_b64, dk_b64 = hashed.split('$')
             if scheme != self.scheme:
                 return False
+            iterations_i = int(iterations)
+            if iterations_i > self._iterations or iterations_i < 1:
+                return False
             expected = b64d(dk_b64)
             dk = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), b64d(salt_b64),
-                                     int(iterations), len(expected))
+                                     iterations_i, len(expected))
         except Exception:
             return False
         return hmac.compare_digest(dk, expected)

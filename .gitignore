@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Build / packaging
+dist/
+*.egg-info/
+
+# Testes e lint
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE
+.idea/
+.vscode/
+
+# SO
+.DS_Store
+Thumbs.db
+
+# Banco SQLite local dos testes do main.py
+*.db
+
+# Skills coletadas (logos collect:skills) — não commitar
+.agents/skills/
+
+# Vibe local (skills coletadas, logs de sessão)
+.vibe/

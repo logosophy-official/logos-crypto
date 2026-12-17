@@ -4,7 +4,7 @@ import hashlib
 import json
 import secrets
 import time
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -59,15 +59,23 @@ class SignedTokenType:
     configurada, a operação falha com erro explícito (sem fallback). `issue`
     aceita `ttl`: grava `iat`/`exp` no corpo e `validate` rejeita expiração e
     `alg` que não seja o configurado.
+
+    Rotação: `previous_keys` mantém chaves de assinatura anteriores no keyring;
+    `validate` seleciona a chave pelo `kid` do corpo durante o período de
+    graça. `issue` assina só com a chave corrente.
     """
 
-    def __init__(self, signing_key: Optional[Any], algorithm: str = 'ml-dsa-65') -> None:
-        if signing_key is None:
-            self._key = None
-        elif isinstance(signing_key, _SIGNING_KEY_TYPES):
-            self._key = signing_key
-        else:
-            raise CryptoError('signing_key deve ser chave privada ML-DSA-65 (padrão) ou Ed25519 explícita')
+    def __init__(self, signing_key: Optional[Any], algorithm: str = 'ml-dsa-65',
+                 previous_keys: Sequence[Any] = ()) -> None:
+        keys: list[Any] = []
+        for candidate in (signing_key, *previous_keys):
+            if candidate is None:
+                continue
+            if not isinstance(candidate, _SIGNING_KEY_TYPES):
+                raise CryptoError('signing_key deve ser chave privada ML-DSA-65 (padrão) ou Ed25519 explícita')
+            keys.append(candidate)
+        self._key = keys[0] if keys else None
+        self._keyring = {kid_for_public_key(k.public_key()): k for k in keys}
         self._algorithm = algorithm
         self._kid = kid_for_public_key(self._key.public_key()) if self._key is not None else None
 
@@ -93,12 +101,13 @@ class SignedTokenType:
             raise CryptoError(f'token assinado malformado: {exc}') from exc
         if not isinstance(body, dict):
             raise CryptoError(f'token assinado malformado: corpo não é objeto JSON ({type(body).__name__})')
-        if body.get('kid') != self._kid:
+        key = self._keyring.get(body.get('kid'))
+        if key is None:
             raise CryptoError(f'kid desconhecido: {body.get("kid")!r}')
         if body.get('alg') != self._algorithm:
             raise CryptoError(f'alg do corpo divergente do configurado: {body.get("alg")!r}')
         try:
-            self._key.public_key().verify(signature, canonical_json(body))
+            key.public_key().verify(signature, canonical_json(body))
         except InvalidSignature as exc:
             raise CryptoError('assinatura inválida: token adulterado') from exc
         exp = body.get('exp')
@@ -116,29 +125,36 @@ class EncryptedTokenType:
 
     `issue` aceita `ttl`: grava `exp` no corpo do envelope e `validate` rejeita
     expiração.
+
+    Rotação: `previous_keys` mantém chaves anteriores no keyring durante o
+    período de graça; `issue` cifra só com a chave corrente.
     """
 
-    def __init__(self, key: bytes) -> None:
-        if len(key) != 32:
+    def __init__(self, key: bytes, previous_keys: Sequence[bytes] = ()) -> None:
+        if len(key) != 32 or any(len(k) != 32 for k in previous_keys):
             raise CryptoError('chave de cifragem deve ter 32 bytes (AES-256)')
-        self._aes = AESGCM(key)
+        self._aess = [AESGCM(key), *(AESGCM(k) for k in previous_keys)]
 
     async def issue(self, payload: Mapping[str, Any], ttl: Optional[int] = None) -> str:
         body: dict[str, Any] = {'data': dict(payload)}
         if ttl is not None:
             body['exp'] = int(time.time()) + ttl
         nonce = secrets.token_bytes(12)
-        ciphertext = self._aes.encrypt(nonce, canonical_json(body), None)
+        ciphertext = self._aess[0].encrypt(nonce, canonical_json(body), None)
         return b64e(nonce + ciphertext)
 
     async def validate(self, token: str) -> Mapping[str, Any]:
         raw = b64d(token)
         if len(raw) < 13:
             raise CryptoError('token cifrado malformado')
-        try:
-            body = json.loads(self._aes.decrypt(raw[:12], raw[12:], None))
-        except Exception as exc:
-            raise CryptoError('token cifrado inválido ou adulterado') from exc
+        body: Any = None
+        for i, aes in enumerate(self._aess):
+            try:
+                body = json.loads(aes.decrypt(raw[:12], raw[12:], None))
+                break
+            except Exception as exc:
+                if i == len(self._aess) - 1:
+                    raise CryptoError('token cifrado inválido ou adulterado') from exc
         if not isinstance(body, dict) or 'data' not in body:
             raise CryptoError('token cifrado malformado: envelope sem payload "data"')
         exp = body.get('exp')

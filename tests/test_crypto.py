@@ -55,6 +55,22 @@ def test_secret_nunca_entra_no_contexto(app):
     assert all('secret' not in name for name in app.resources())
 
 
+def test_mestra_e_descartada_do_modulo():
+    module = CryptoModule(secret_key=SECRET, signing_key=make_signing_key_der())
+
+    def deep_contains(value: object, target: bytes) -> bool:
+        if isinstance(value, bytes):
+            return value == target
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return any(deep_contains(v, target) for v in value)
+        if isinstance(value, dict):
+            return any(deep_contains(k, target) or deep_contains(v, target) for k, v in value.items())
+        return False
+
+    for value in vars(module).values():
+        assert not deep_contains(value, SECRET)
+
+
 def test_secret_fraco_falha_na_construcao():
     with pytest.raises(CryptoError):
         CryptoModule(secret_key=b'curto')

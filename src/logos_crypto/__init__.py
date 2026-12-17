@@ -20,10 +20,11 @@ class CryptoModule(AbstractModule):
     """Registra, de forma declarativa, os serviços criptográficos do logos-crypto.
 
     O `secret_key` é encapsulado: nunca vira recurso do contexto (não existe
-    `crypto.secret_key` e nenhum `context.get` o alcança). Cada serviço recebe
-    só a sua sub-chave derivada por HKDF com info distinto por serviço
-    (crypto.ephemeral, crypto.csrf, crypto.transaction, ...). Erros de
-    configuração falham na composição, sem fallback silencioso.
+    `crypto.secret_key` e nenhum `context.get` o alcança) e não sobrevive à
+    construção — as sub-chaves são derivadas no `__init__` (HKDF com info
+    distinto por serviço: crypto.ephemeral, crypto.csrf, crypto.transaction,
+    ...) e a mestra é descartada. Cada serviço recebe só a sua sub-chave.
+    Erros de configuração falham na composição, sem fallback silencioso.
     """
 
     def __init__(self, secret_key: bytes, signing_key: Optional[bytes] = None,
@@ -32,7 +33,6 @@ class CryptoModule(AbstractModule):
         super().__init__()
         if not isinstance(secret_key, (bytes, bytearray)) or len(secret_key) < 32:
             raise CryptoError('secret_key deve ser bytes com >= 32 bytes (256 bits)')
-        self._secret_key = bytes(secret_key)
         self._signing_key = self._parse_signing_key(signing_key) if signing_key is not None else None
         if not isinstance(csrf_window_seconds, int) or csrf_window_seconds < 1:
             raise CryptoError('csrf_window_seconds deve ser int >= 1')
@@ -43,6 +43,10 @@ class CryptoModule(AbstractModule):
         self._csrf_window_seconds = csrf_window_seconds
         self._ephemeral_ttl = ephemeral_ttl
         self._grant_ttl = grant_ttl
+        self._subkeys = {info: self._hkdf(bytes(secret_key), info) for info in self._SUBKEY_INFOS}
+
+    _SUBKEY_INFOS = ('crypto.token.encrypted', 'crypto.ephemeral', 'crypto.transaction',
+                     'crypto.csrf', 'crypto.vault', 'crypto.vault.kek', 'crypto.grants')
 
     @staticmethod
     def _parse_signing_key(signing_key: bytes) -> Any:
@@ -54,9 +58,13 @@ class CryptoModule(AbstractModule):
             raise CryptoError('signing_key deve ser ML-DSA-65 (padrão, pós-quântico) ou Ed25519 (alternativa explícita)')
         return key
 
-    def _derive(self, info: str, length: int = 32) -> bytes:
-        return HKDF(algorithm=hashes.SHA256(), length=length, salt=None,
-                    info=info.encode('utf-8')).derive(self._secret_key)
+    @staticmethod
+    def _hkdf(secret: bytes, info: str) -> bytes:
+        return HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                    info=info.encode('utf-8')).derive(secret)
+
+    def _derive(self, info: str) -> bytes:
+        return self._subkeys[info]
 
     def define_context(self, context: Any) -> Any:
         return (

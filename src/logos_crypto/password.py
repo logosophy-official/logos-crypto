@@ -6,6 +6,7 @@ import secrets
 from typing import Optional
 
 from logos_crypto.abstract import AbstractPasswordHasher
+from logos_crypto.errors import CryptoError
 from logos_crypto.util import b64d, b64e
 
 _MAXMEM = 256 * 1024 * 1024
@@ -21,6 +22,8 @@ class ScryptHasher(AbstractPasswordHasher):
     scheme = 'scrypt'
 
     def __init__(self, n: int = 2**14, r: int = 8, p: int = 1, dklen: int = 64) -> None:
+        if n < 2 or r < 1 or p < 1 or dklen < 32:
+            raise CryptoError('parâmetros de scrypt fracos: exige n >= 2, r >= 1, p >= 1 e dklen >= 32')
         self._n = n
         self._r = r
         self._p = p
@@ -69,6 +72,8 @@ class Pbkdf2Hasher(AbstractPasswordHasher):
     scheme = 'pbkdf2_sha256'
 
     def __init__(self, iterations: int = 600_000, dklen: int = 32) -> None:
+        if iterations < 1 or dklen < 32:
+            raise CryptoError('parâmetros de pbkdf2 fracos: exige iterations >= 1 e dklen >= 32')
         self._iterations = iterations
         self._dklen = dklen
 

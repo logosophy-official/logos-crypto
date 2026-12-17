@@ -26,6 +26,8 @@ class CsrfService(AbstractCsrfService):
     def __init__(self, key: bytes, window_seconds: int = 900) -> None:
         if len(key) < 32:
             raise CryptoError('chave de CSRF deve ter >= 32 bytes')
+        if not isinstance(window_seconds, int) or window_seconds < 1:
+            raise CryptoError('window_seconds deve ser int >= 1')
         self._key = key
         self._window_seconds = window_seconds
 

@@ -74,6 +74,22 @@ def test_modulo_config_invalida_falha_na_construcao():
         CryptoModule(secret_key=SECRET, grant_ttl=0)
 
 
+def test_servico_config_invalida_falha_na_construcao():
+    key = secrets.token_bytes(32)
+    with pytest.raises(CryptoError):
+        ScryptHasher(n=1)
+    with pytest.raises(CryptoError):
+        ScryptHasher(dklen=16)
+    with pytest.raises(CryptoError):
+        Pbkdf2Hasher(iterations=0)
+    with pytest.raises(CryptoError):
+        Pbkdf2Hasher(dklen=16)
+    with pytest.raises(CryptoError):
+        CsrfService(key, window_seconds=0)
+    with pytest.raises(CryptoError):
+        EphemeralTokenService(key, default_ttl=0)
+
+
 # --- TokenFactory ---
 
 async def test_token_opaque_roundtrip(app):

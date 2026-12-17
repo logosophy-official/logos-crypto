@@ -5,12 +5,47 @@ description: Checklist de revisão de segurança para código que usa logos-cryp
 
 # logos-crypto-security-review
 
-Modo de uso: revisar o diff/PR contra os blocos abaixo. Cada item é **reprovar** se violado.
+Modo de uso: primeiro faça o **teste de mesa do fluxo** (Bloco 0), depois revise o diff/PR contra os blocos abaixo. Cada item é **reprovar** se violado.
 Na dúvida entre "funciona" e "seguro", reprovar e apontar o item. Rodar antes de aprovar:
 
 ```bash
 uv run pytest -q
 ```
+
+## Bloco 0 — Teste de mesa do fluxo (obrigatório)
+
+Antes de ler linha a linha, percorra o fluxo inteiro em cena, como o atacante o percorreria. Para cada segredo do fluxo (secret mestre, token, senha, envelope do vault, grant), responda **na ordem** — qualquer ponto sem resposta é uma brecha em potencial:
+
+1. **Onde nasce?** — Quem gera, com qual fonte de aleatoriedade, e o valor já nasce protegido (hash/cifra/assinado)?
+2. **Como viaja?** — Por onde passa do nascimento ao consumo: URL? header? cookie? log? corpo de request? proxy? Fila?
+3. **Onde dorme?** — O que é persistido, onde (banco, Redis, log, backup), e em que forma (plaintext, hash, envelope)? Um dump dessa superfície revela o quê?
+4. **Como morre?** — Qual o `ttl`/expiração/rotação? Existe caminho em que o segredo não morre nunca?
+5. **Quem pode ver?** — Para cada ponto das etapas 2 e 3, liste quem enxerga o valor: atacante externo, MITM, operador de banco, leitor de log, outro serviço.
+
+Regra de reprovação: se em qualquer etapa o valor sensível aparece em plaintext numa superfície que um atacante ou insider alcança (log, URL, banco sem envelope, exception), **reprovar** e apontar a etapa.
+
+### Exemplo 1 — Login com token assinado + CSRF
+
+| Etapa | O que acontece | O que o atacante vê |
+|---|---|---|
+| Senha chega | `verify(password, hash)` — compara em tempo constante; senha nunca logada | Nada no log |
+| Sessão emitida | `factory.issue('signed', {...}, ttl=...)` — `exp` no corpo assinado | Token só no cookie HttpOnly/Secure |
+| Form de transferência | `csrf.generate('form:transfer', session_id=...)` | Token CSRF só no formulário da sessão |
+| Submissão | `csrf.validate(token, 'form:transfer', session_id=...)` — binding bidirecional | Trocar de sessão/escopo falha |
+| Expiração | `validate` rejeita `exp` vencido | Token roubado morre sozinho |
+
+Falhas típicas que o teste de mesa pega: token em URL (etapa "viaja"), `ttl=None` (etapa "morre"), `csrf.validate` sem `session_id` (etapa "quem pode ver").
+
+### Exemplo 2 — Credencial de PSP no vault
+
+| Etapa | O que acontece | Dump do banco revela |
+|---|---|---|
+| `seal(credential_id, secret, aad=order:123)` | envelope + wrapped_dek + blind_index | Ciphertexts, nenhuma chave |
+| INSERT | registro íntegro, KEK só no runtime | Nada abre |
+| Busca | `WHERE blind_index = vault.blind_index(credential_id)` | Índice opaco |
+| `open` com `CryptoError` | adulteração/troca de registro — incidente | — |
+
+Falhas típicas: INSERT de plaintext ("dorme"), `aad` vazio (registro intercambiável), `except CryptoError` tratado como dado ausente (falha mascarada).
 
 ## Bloco 1 — Segredo (reprovação imediata)
 
@@ -78,4 +113,4 @@ rg -n "random\.|b64e\(|\.encode\(\) \+|== .*mac|md5|sha1\(" --type py
 
 ## Critério de aprovação
 
-Aprovar somente com: zero reprovações, `uv run pytest -q` verde, e toda mudança de comportamento de segurança coberta por teste novo. Achou uma brecha nova não listada aqui? Documente-a no PR e adicione o item a este checklist — ele é vivo.
+Aprovar somente com: teste de mesa do Bloco 0 percorrido e documentado no PR (mesmo que resumido numa tabela), zero reprovações, `uv run pytest -q` verde, e toda mudança de comportamento de segurança coberta por teste novo. Achou uma brecha nova não listada aqui? Documente-a no PR e adicione o item a este checklist — ele é vivo.

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from logos_crypto.abstract import AbstractGrantService
 from logos_crypto.ephemeral import EphemeralTokenService
@@ -19,8 +19,8 @@ class GrantService(AbstractGrantService):
     logos-security, fora do escopo stateless deste serviço.
     """
 
-    def __init__(self, key: bytes, default_ttl: int = 300) -> None:
-        self._inner = EphemeralTokenService(key, default_ttl)
+    def __init__(self, key: bytes, default_ttl: int = 300, previous_keys: Sequence[bytes] = ()) -> None:
+        self._inner = EphemeralTokenService(key, default_ttl, previous_keys)
 
     async def issue(self, payload: Mapping[str, Any], context_fingerprint: str, ttl: Optional[int] = None) -> str:
         if not context_fingerprint:

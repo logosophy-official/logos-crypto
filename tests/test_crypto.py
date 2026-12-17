@@ -19,6 +19,7 @@ from logos_crypto.password import Pbkdf2Hasher, ScryptHasher
 from logos_crypto.transaction import TransactionSigner
 from logos_crypto.tokens import EncryptedTokenType
 from logos_crypto.util import b64d, b64e, canonical_json
+from logos_crypto.vault import VaultService
 
 SECRET = secrets.token_bytes(32)
 
@@ -208,7 +209,7 @@ async def test_token_corpo_nao_objeto_ou_sem_data(app):
 
     def forge_ciph(body: object) -> str:
         nonce = secrets.token_bytes(12)
-        return b64e(nonce + encrypted._aes.encrypt(nonce, canonical_json(body), None))
+        return b64e(nonce + encrypted._aess[0].encrypt(nonce, canonical_json(body), None))
 
     with pytest.raises(CryptoError, match='"data"'):
         await encrypted.validate(forge_ciph('texto-solto'))
@@ -458,3 +459,63 @@ async def test_grant_fingerprint_vazio_rejeitado(app):
     grant = await grants.issue({'scopes': ['order:read']}, 'fp-admin')
     with pytest.raises(CryptoError, match='fingerprint'):
         await grants.validate(grant, '')
+
+
+# --- Keyring / rotação com período de graça ---
+
+SECRET_OLD = secrets.token_bytes(32)
+SECRET_NEW = secrets.token_bytes(32)
+SIGNING_OLD = make_signing_key_der()
+SIGNING_NEW = make_signing_key_der()
+
+
+def make_rotated_app() -> Application:
+    return Application(modules=[CryptoModule(
+        secret_key=SECRET_NEW, signing_key=SIGNING_NEW,
+        previous_keys=[SECRET_OLD], previous_signing_keys=[SIGNING_OLD])])
+
+
+async def test_keyring_grace_valida_tokens_da_chave_anterior():
+    app_old = Application(modules=[CryptoModule(secret_key=SECRET_OLD, signing_key=SIGNING_OLD)])
+    app_new = make_rotated_app()
+    csrf_old = await app_old.get('crypto.csrf').generate('form:login', session_id='sess-1')
+    assert await app_new.get('crypto.csrf').validate(csrf_old, 'form:login', session_id='sess-1') is True
+    ephemeral_old = await app_old.get('crypto.ephemeral').issue({'order': 'order_1'}, ttl=60)
+    assert await app_new.get('crypto.ephemeral').validate(ephemeral_old) == {'order': 'order_1'}
+    encrypted_old = await app_old.get('crypto.token_factory').issue('encrypted', {'pan_token': 'tok_1'}, ttl=60)
+    assert await app_new.get('crypto.token_factory').validate('encrypted', encrypted_old) == {'pan_token': 'tok_1'}
+    signed_old = await app_old.get('crypto.token_factory').issue('signed', {'sub': 'user-1'}, ttl=60)
+    assert await app_new.get('crypto.token_factory').validate('signed', signed_old) == {'sub': 'user-1'}
+
+
+async def test_keyring_sem_previous_rejeita_token_da_chave_anterior():
+    app_old = Application(modules=[CryptoModule(secret_key=SECRET_OLD)])
+    app_new = Application(modules=[CryptoModule(secret_key=SECRET_NEW)])
+    csrf_old = await app_old.get('crypto.csrf').generate('form:login')
+    assert await app_new.get('crypto.csrf').validate(csrf_old, 'form:login') is False
+    ephemeral_old = await app_old.get('crypto.ephemeral').issue({'x': 1}, ttl=60)
+    with pytest.raises(CryptoError):
+        await app_new.get('crypto.ephemeral').validate(ephemeral_old)
+
+
+async def test_vault_keyring_reseal_on_access():
+    old = VaultService(SECRET_OLD, SECRET_NEW)
+    record = await old.seal('psp:order_1', b'token-psp', aad=b'order:1')
+    new = VaultService(SECRET_NEW, SECRET_OLD, previous_keks=[SECRET_NEW], previous_blind_keys=[SECRET_OLD])
+    assert new.needs_rekey(record) is True
+    assert await new.open('psp:order_1', record, aad=b'order:1') == b'token-psp'
+    record = await new.seal('psp:order_1', b'token-psp', aad=b'order:1')
+    assert new.needs_rekey(record) is False
+    assert await new.open('psp:order_1', record, aad=b'order:1') == b'token-psp'
+    stranger = VaultService(secrets.token_bytes(32), secrets.token_bytes(32))
+    with pytest.raises(CryptoError, match='keyring'):
+        await stranger.open('psp:order_1', record)
+
+
+async def test_transaction_keyring_grace():
+    old = TransactionSigner(SECRET_OLD)
+    new = TransactionSigner(SECRET_NEW, previous_keys=[SECRET_OLD])
+    payload = {'amount': 1990, 'currency': 'BRL', 'idempotency_key': 'order_1'}
+    signature = await old.sign(payload)
+    assert await new.verify(payload, signature) is True
+    assert await TransactionSigner(SECRET_NEW).verify(payload, signature) is False

@@ -34,6 +34,12 @@ class CryptoModule(AbstractModule):
             raise CryptoError('secret_key deve ser bytes com >= 32 bytes (256 bits)')
         self._secret_key = bytes(secret_key)
         self._signing_key = self._parse_signing_key(signing_key) if signing_key is not None else None
+        if not isinstance(csrf_window_seconds, int) or csrf_window_seconds < 1:
+            raise CryptoError('csrf_window_seconds deve ser int >= 1')
+        if not isinstance(ephemeral_ttl, int) or ephemeral_ttl < 1:
+            raise CryptoError('ephemeral_ttl deve ser int >= 1')
+        if not isinstance(grant_ttl, int) or grant_ttl < 1:
+            raise CryptoError('grant_ttl deve ser int >= 1')
         self._csrf_window_seconds = csrf_window_seconds
         self._ephemeral_ttl = ephemeral_ttl
         self._grant_ttl = grant_ttl

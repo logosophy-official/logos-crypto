@@ -5,6 +5,7 @@ from typing import Any, Mapping, Optional
 from logos_crypto.abstract import AbstractGrantService
 from logos_crypto.ephemeral import EphemeralTokenService
 from logos_crypto.errors import CryptoError
+from logos_crypto.util import canonical_json
 
 
 class GrantService(AbstractGrantService):
@@ -22,9 +23,13 @@ class GrantService(AbstractGrantService):
         self._inner = EphemeralTokenService(key, default_ttl)
 
     async def issue(self, payload: Mapping[str, Any], context_fingerprint: str, ttl: Optional[int] = None) -> str:
+        if not context_fingerprint:
+            raise CryptoError('context_fingerprint não pode ser vazio: grant exige binding ao contexto')
         return await self._inner.issue(payload, ttl=ttl, aad=context_fingerprint.encode('utf-8'))
 
     async def validate(self, grant: str, context_fingerprint: str) -> Mapping[str, Any]:
+        if not context_fingerprint:
+            raise CryptoError('context_fingerprint não pode ser vazio: grant exige binding ao contexto')
         return await self._inner.validate(grant, aad=context_fingerprint.encode('utf-8'))
 
     async def attenuate(self, payload: Mapping[str, Any], scopes: list[str]) -> Mapping[str, Any]:
@@ -37,7 +42,14 @@ class GrantService(AbstractGrantService):
             raise CryptoError('grant pai deve declarar "scopes" como list[str] para ser atenuado')
         if not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes):
             raise CryptoError('scopes deve ser list[str]')
+        if not scopes:
+            raise CryptoError('scopes não pode ser vazio: grant sem escopo não faz sentido')
         ausentes = [s for s in scopes if s not in parent_scopes]
         if ausentes:
             raise CryptoError(f'attenuate não pode conceder escopos ausentes no grant pai: {ausentes}')
-        return {'scopes': list(scopes), 'parent': dict(payload)}
+        result = {'scopes': list(scopes), 'parent': dict(payload)}
+        try:
+            canonical_json(result)
+        except Exception as exc:
+            raise CryptoError(f'payload do grant não serializável em JSON canônico: {exc}') from exc
+        return result

@@ -25,6 +25,8 @@ class EphemeralTokenService(AbstractEphemeralTokenService):
     def __init__(self, key: bytes, default_ttl: int = 300) -> None:
         if len(key) != 32:
             raise CryptoError('chave efêmera deve ter 32 bytes (AES-256)')
+        if not isinstance(default_ttl, int) or default_ttl < 1:
+            raise CryptoError('default_ttl deve ser int >= 1')
         self._aes = AESGCM(key)
         self._default_ttl = default_ttl
 
@@ -41,8 +43,15 @@ class EphemeralTokenService(AbstractEphemeralTokenService):
             raise CryptoError('token efêmero malformado')
         try:
             envelope = json.loads(self._aes.decrypt(raw[:12], raw[12:], aad if aad else None))
+            if not isinstance(envelope, dict) or 'data' not in envelope:
+                raise CryptoError('token efêmero malformado: envelope sem payload "data"')
+        except CryptoError:
+            raise
         except Exception as exc:
             raise CryptoError('token efêmero inválido ou adulterado') from exc
-        if envelope.get('exp', 0) <= time.time():
+        exp = envelope.get('exp')
+        if not isinstance(exp, (int, float)) or isinstance(exp, bool):
+            raise CryptoError('token efêmero sem exp numérico válido')
+        if exp <= time.time():
             raise CryptoError('token efêmero expirado')
         return envelope['data']

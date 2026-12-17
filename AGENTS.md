@@ -21,12 +21,12 @@ Gerado a partir de `logosophy/logos-module-template` (cookiecutter). Leia este a
 | Recurso | Implementação | Observações |
 |---|---|---|
 | `crypto.token_factory` | `tokens.TokenFactory` | Service; tipos no Group lazy `crypto.token_type` (opaque/signed/encrypted) |
-| `crypto.token_type:signed` | `tokens.SignedTokenType` | ML-DSA-65 (FIPS 204) padrão; Ed25519 explícito; token carrega `kid` |
+| `crypto.token_type:signed` | `tokens.SignedTokenType` | ML-DSA-65 (FIPS 204) padrão; Ed25519 explícito; token carrega `kid`, `alg` validado, `iat`/`exp` via `ttl` |
 | `crypto.ephemeral` | `ephemeral.EphemeralTokenService` | AES-256-GCM stateless, `exp`/`jti` no envelope, TTL curto |
 | `crypto.transaction` + `crypto.transaction.options` | `transaction.TransactionSigner` | Class (consumidor instancia com as options); HMAC-SHA256, serialização canônica, `compare_digest` |
-| `crypto.csrf` | `csrf.CsrfService` | signed double-submit, janela temporal configurável |
+| `crypto.csrf` | `csrf.CsrfService` | signed double-submit, janela temporal, binding bidirecional de sessão (`session_id`) |
 | `crypto.hasher_type` Group | `password.ScryptHasher` / `Pbkdf2Hasher` | scrypt padrão, pbkdf2 >= 600k; `needs_rehash` |
-| `crypto.vault` | `vault.VaultService` | DEK por credencial embrulhada pela KEK (runtime-only); blind index HMAC; à prova de dump |
+| `crypto.vault` | `vault.VaultService` | DEK por credencial embrulhada pela KEK (runtime-only); blind index HMAC; `open` valida `v`/`kid`/`blind_index` antes de decriptar; à prova de dump |
 | `crypto.grants` | `grants.GrantService` | grant efêmero com binding ao contexto via AAD (fingerprint) e escopo por pedido |
 
 ## Convenções

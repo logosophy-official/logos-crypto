@@ -19,9 +19,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Install dependencies
-        env:
-          UV_INDEX_FURY_USERNAME: ${{ secrets.FURY_READ_TOKEN }}
-          UV_INDEX_FURY_PASSWORD: ''
+        # Fury público para read: sem env de auth (Authorization inválido → 401)
         run: uv sync --dev
       - name: Run tests
         run: uv run pytest -q
